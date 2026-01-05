@@ -52,7 +52,7 @@ const SymptomChecker = ({ onAnalyze }) => {
         if (!symptoms) return;
         setLoading(true);
         try {
-            const res = await api.post('/analyze-symptoms', { symptoms });
+            const res = await api.post('/patient/analyze-symptoms', { symptoms });
             setResult(res.data);
             onAnalyze(res.data.disease);
         } catch (err) {
@@ -192,51 +192,81 @@ const AppointmentManager = () => {
 // --- 3. MEDICINES TAB ---
 const MedicinesView = ({ disease }) => {
     const [medicines, setMedicines] = useState([]);
+    const [prescriptions, setPrescriptions] = useState([]);
     const [loading, setLoading] = useState(false);
 
     useEffect(() => {
-        if (disease) fetchMedicines();
+        if (disease || true) fetchMedicines(); // Always fetch prescriptions even if no disease
     }, [disease]);
 
     const fetchMedicines = async () => {
         setLoading(true);
         try {
-            const res = await api.get(`/medicines/${disease}`);
-            setMedicines(res.data);
+            const [aiRes, rxRes] = await Promise.all([
+                api.get(`/patient/medicines/${disease}`),
+                api.get('/prescriptions/me')
+            ]);
+            // Merge logic or keep separate? 
+            // The prompt says "Display prescriptions in Medicines tab".
+            // So I will combine them or show two sections.
+            setMedicines(aiRes.data);
+            setPrescriptions(rxRes.data);
         } catch (e) { console.error(e); }
         finally { setLoading(false); }
     };
 
-    if (!disease) return (
-        <div className="text-center py-20 bg-white rounded-2xl shadow">
-            <Activity size={48} className="mx-auto text-gray-300 mb-4" />
-            <h3 className="text-xl text-gray-500">No Analysis Found</h3>
-            <p className="text-gray-400">Please use the <b>Symptoms Analysis</b> tab first to detect a condition.</p>
-        </div>
-    );
 
     return (
         <div>
-            <div className="bg-blue-600 text-white p-6 rounded-xl mb-6 shadow-lg">
-                <h3 className="text-lg opacity-90">Medicines Recommended for:</h3>
-                <h2 className="text-3xl font-bold">{disease}</h2>
-            </div>
             {loading ? <p>Loading...</p> : (
-                <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {medicines.map((med, idx) => (
-                        <div key={idx} className="bg-white p-6 rounded-xl shadow-lg border border-gray-100 hover:shadow-2xl transition">
-                            <div className="flex justify-between items-start mb-4">
-                                <div className="bg-blue-100 p-3 rounded-full"><Pill className="text-primary" /></div>
-                                <span className={`px-2 py-1 text-xs rounded font-bold ${med.status === 'Available' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>{med.status}</span>
-                            </div>
-                            <h4 className="text-xl font-bold text-gray-800 mb-2">{med.name}</h4>
-                            <p className="text-sm text-gray-500 mb-4">{med.usage}</p>
-                            <div className="bg-gray-50 p-3 rounded-lg">
-                                <p className="text-xs text-gray-500 uppercase font-bold">Dosage</p>
-                                <p className="text-gray-800 font-medium">{med.dosage}</p>
+                <div className="space-y-8">
+                    {/* Doctor Prescriptions Section */}
+                    {prescriptions.length > 0 && (
+                        <div>
+                            <h3 className="text-xl font-bold mb-4 flex items-center"><Pill className="mr-2 text-green-600" /> Doctor Prescribed Medicines</h3>
+                            <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
+                                {prescriptions.flatMap(rx => rx.medicines.map((med, idx) => (
+                                    <div key={`${rx._id}-${idx}`} className="bg-green-50 p-6 rounded-xl shadow border border-green-200">
+                                        <div className="flex justify-between items-start mb-2">
+                                            <span className="text-xs font-bold text-green-700 bg-green-200 px-2 py-1 rounded">PRESCRIBED</span>
+                                            <span className={`px-2 py-1 text-xs rounded font-bold ${med.status === 'Available' ? 'bg-blue-100 text-blue-700' : 'bg-red-100 text-red-700'}`}>{med.status}</span>
+                                        </div>
+                                        <h4 className="text-lg font-bold text-gray-800">{med.name}</h4>
+                                        <p className="text-sm text-gray-600 mb-2">{med.dosage} for {med.duration}</p>
+                                        <p className="text-xs text-gray-500 italic">By {rx.doctorName}</p>
+                                    </div>
+                                )))}
                             </div>
                         </div>
-                    ))}
+                    )}
+
+                    {/* AI Recommendations Section */}
+                    {medicines.length > 0 && (
+                        <div>
+                            <h3 className="text-xl font-bold mb-4 text-gray-700">AI Recommendations</h3>
+                            <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
+                                {medicines.map((med, idx) => (
+                                    <div key={idx} className="bg-white p-6 rounded-xl shadow-lg border border-gray-100 hover:shadow-2xl transition">
+                                        <div className="flex justify-between items-start mb-4">
+                                            <div className="bg-blue-100 p-3 rounded-full"><Pill className="text-primary" /></div>
+                                            <span className={`px-2 py-1 text-xs rounded font-bold ${med.status === 'Available' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>{med.status}</span>
+                                        </div>
+                                        <h4 className="text-xl font-bold text-gray-800 mb-2">{med.name}</h4>
+                                        <p className="text-sm text-gray-500 mb-4">{med.usage}</p>
+
+                                        {med.price && (
+                                            <p className="text-primary font-bold mb-2">₹{med.price}</p>
+                                        )}
+
+                                        <div className="bg-gray-50 p-3 rounded-lg">
+                                            <p className="text-xs text-gray-500 uppercase font-bold">Dosage</p>
+                                            <p className="text-gray-800 font-medium">{med.dosage}</p>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
                 </div>
             )}
         </div>
@@ -249,7 +279,7 @@ const HistoryView = () => {
     const [search, setSearch] = useState('');
 
     useEffect(() => {
-        api.get('/history').then(res => setHistory(res.data)).catch(console.error);
+        api.get('/patient/history').then(res => setHistory(res.data)).catch(console.error);
     }, []);
 
     const filtered = history.filter(h => h.patientName.toLowerCase().includes(search.toLowerCase()));

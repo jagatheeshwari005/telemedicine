@@ -1,8 +1,9 @@
 const SymptomAnalysis = require('../models/SymptomAnalysis');
 const MedicalHistory = require('../models/MedicalHistory');
 const User = require('../models/User');
+const Medicine = require('../models/Medicine');
 
-// --- Mock Rule-Based Logic ---
+// --- Mock Rule-Based Logic (Preserved) ---
 const classifySymptoms = (text) => {
     const t = text.toLowerCase();
     if (t.includes('cardiac') || t.includes('heart') || t.includes('chest pain')) {
@@ -12,8 +13,8 @@ const classifySymptoms = (text) => {
             specialization: 'Cardiologist',
             care: ['Rest immediately', 'Avoid stress', 'Call emergency if pain persists'],
             medicines: [
-                { name: 'Aspirin', usage: 'Blood thinner', dosage: '75mg once daily', status: 'Available' },
-                { name: 'Nitroglycerin', usage: 'For chest pain', dosage: 'As needed', status: 'Limited' }
+                { name: 'Aspirin', usage: 'Blood thinner', dosage: '75mg once daily' },
+                { name: 'Nitroglycerin', usage: 'For chest pain', dosage: 'As needed' }
             ]
         };
     }
@@ -24,8 +25,8 @@ const classifySymptoms = (text) => {
             specialization: 'General Physician',
             care: ['Stay hydrated', 'Rest properly', 'Sponge bath if temp > 102°F'],
             medicines: [
-                { name: 'Paracetamol', usage: 'Reduce fever', dosage: '500mg every 6 hours', status: 'Available' },
-                { name: 'Vitamin C', usage: 'Immunity boost', dosage: '1 tablet daily', status: 'Available' }
+                { name: 'Paracetamol', usage: 'Reduce fever', dosage: '500mg every 6 hours' },
+                { name: 'Vitamin C', usage: 'Immunity boost', dosage: '1 tablet daily' }
             ]
         };
     }
@@ -36,7 +37,7 @@ const classifySymptoms = (text) => {
             specialization: 'Neurologist',
             care: ['Dark room rest', 'Cold compress', 'Hydration'],
             medicines: [
-                { name: 'Ibuprofen', usage: 'Pain relief', dosage: '400mg as needed', status: 'Available' }
+                { name: 'Ibuprofen', usage: 'Pain relief', dosage: '400mg as needed' }
             ]
         };
     }
@@ -46,7 +47,7 @@ const classifySymptoms = (text) => {
         specialization: 'General Physician',
         care: ['Healthy diet', 'Adequate sleep', 'Monitor symptoms'],
         medicines: [
-            { name: 'Multivitamin', usage: 'General health', dosage: '1 daily', status: 'Available' }
+            { name: 'Multivitamin', usage: 'General health', dosage: '1 daily' }
         ]
     };
 };
@@ -56,10 +57,8 @@ exports.analyzeSymptoms = async (req, res) => {
     const patientId = req.user.id;
 
     try {
-        // 1. Analyze
         const result = classifySymptoms(symptoms);
 
-        // 2. Store Analysis
         await SymptomAnalysis.create({
             patientId,
             symptoms,
@@ -67,9 +66,7 @@ exports.analyzeSymptoms = async (req, res) => {
             specialization: result.specialization
         });
 
-        // 3. (Optional) Auto-add to Medical History for demo purposes or just return
-        // The prompt implies saving history comes later or via diagnosis, but let's save this interaction 
-        // to history simply so the 'History' tab has data to show immediately.
+        // Auto-add to Medical History for demo
         await MedicalHistory.create({
             patientId,
             disease: result.disease,
@@ -93,49 +90,51 @@ exports.analyzeSymptoms = async (req, res) => {
 exports.getMedicinesByDisease = async (req, res) => {
     const { disease } = req.params;
 
-    // In a real app, query DB. Here, reusing the mock logic map for consistency.
-    // We pass the disease name back into a lookup (or simple text match).
-    const result = classifySymptoms(disease); // Cheating slightly by using the same classifier to reverse-lookup medicines for demo
+    try {
+        // 1. Get generic recommendations
+        const result = classifySymptoms(disease);
+        const recommendedMeds = result.medicines || [];
 
-    res.json(result.medicines || []);
+        // 2. Query MongoDB for real stock availability
+        const detailedMedicines = await Promise.all(recommendedMeds.map(async (recMed) => {
+            // Find any pharmacy that has this medicine in stock
+            const stockItem = await Medicine.findOne({
+                name: { $regex: recMed.name, $options: 'i' },
+                stock: { $gt: 0 }
+            }).select('stock price pharmacyId'); // Optimize selection
+
+            return {
+                name: recMed.name,
+                usage: recMed.usage,
+                dosage: recMed.dosage,
+                status: stockItem ? 'Available' : 'Out of Stock',
+                price: stockItem ? stockItem.price : null,
+                stock: stockItem ? stockItem.stock : 0
+            };
+        }));
+
+        res.json(detailedMedicines);
+
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ message: 'Server Error' });
+    }
 };
 
 exports.getHistory = async (req, res) => {
-    const { patientName } = req.query;
     const userId = req.user.id;
-
     try {
-        let query = {};
-
-        // If searched by name (admin or doctor or self?), 
-        // But the requirement says "Allow searching by Patient Name".
-        // If the logged in user is the patient, they should probably only see their own.
-        // However, if the requirement implies this is a feature FOR the patient to see their own history, 'patientName' search is odd.
-        // Let's assume the user might verify "Am I looking at John's history?" or it's a general filter.
-        // I will default to current user if no name provided, or filter current user's records.
-
-        // Actually, let's implement strict "Search by Name" but restrict to the logged-in user for security (unless admin?),
-        // OR the prompt implies the Patient Dashboard allows searching *their own* tests? 
-        // "When the user clicks History... Allow searching by Patient Name".
-        // Maybe it means "Filter my own history records".
-
-        query.patientId = userId; // Restrict to self
-
-        const history = await MedicalHistory.find(query).sort({ diagnosisDate: -1 });
+        const history = await MedicalHistory.find({ patientId: userId }).sort({ diagnosisDate: -1 });
         const user = await User.findById(userId);
 
-        // Format
         const formatted = history.map(h => ({
-            patientName: user.name, // The user's name
-            age: 'N/A', // We'd need to fetch Patient profile for this
-            gender: 'N/A',
+            patientName: user.name,
             disease: h.disease,
             date: h.diagnosisDate.toLocaleDateString(),
             medicines: h.prescribedMedicines
         }));
 
         res.json(formatted);
-
     } catch (err) {
         console.error(err);
         res.status(500).json({ message: 'Server Error' });

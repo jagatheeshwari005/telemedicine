@@ -24,9 +24,8 @@ app.use('/api/auth', authRoutes);
 app.use('/api/appointments', appointmentRoutes);
 app.use('/api/pharmacy', pharmacyRoutes);
 app.use('/api/admin', adminRoutes);
-app.use('/api', require('./routes/patientRoutes')); // Mounts to /api/analyze-symptoms etc directly as per prompt APIs w/o prefix if desired, but routes user /api...
-// Wait, prompt specific paths: /api/analyze-symptoms. 
-// So if I mount at /api, then inside routes I define /analyze-symptoms. Correct.
+app.use('/api/patient', require('./routes/patientRoutes')); // Renamed for clarity but keeping functionality
+app.use('/api/prescriptions', require('./routes/prescriptionRoutes'));
 
 app.get('/', (req, res) => {
     res.send('Telemedicine API is running (MongoDB)');
